@@ -1,0 +1,57 @@
+# @format
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./ollama_data:/root/.ollama
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+  
+  ollama-model-preinstaller:
+    image: ollama/ollama:latest
+    container_name: ollama-model-preinstaller
+    volumes:
+      - ./ollama_data:/root/.ollama
+    entrypoint: /bin/sh
+    command: >
+      -c "
+      echo 'Waiting for Ollama service to boot...';
+      until nc -z ollama 11434; do sleep 1; done;
+      echo 'Ollama is up. Pulling gemma4:e2b...';
+      ollama pull gemma4:e2b;
+      echo 'Model pre-installed successfully!';
+      "
+    depends_on:
+      - ollama
+    restart: "no"
+  
+  agent-api:
+    build: .
+    ports:
+      - '8000:8000'
+    env_file:
+      - .env
+    environment:
+      - APP_ENV=production
+      - LOG_LEVEL=INFO
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:8000/health']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-model-preinstaller:
+        condition: service_completed_successfully
